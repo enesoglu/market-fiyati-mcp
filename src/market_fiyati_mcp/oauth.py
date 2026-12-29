@@ -76,7 +76,10 @@ class Store:
 
     def count(self, kind):
         with self.connect() as db:
-            return db.execute("SELECT count(*) FROM entries WHERE kind=?", (kind,)).fetchone()[0]
+            return db.execute(
+                "SELECT count(*) FROM entries WHERE kind=? AND (expires IS NULL OR expires >= ?)",
+                (kind, time.time()),
+            ).fetchone()[0]
 
 
 def fingerprint(value):

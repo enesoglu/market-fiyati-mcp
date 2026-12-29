@@ -331,3 +331,27 @@ def test_password_hashing_and_configuration():
     for url in ("http://example.org", "https://example.org/path", "https://user:pass@example.org"):
         with pytest.raises(ValueError):
             Settings(url, "/state", Fernet.generate_key().decode(), hashed)
+
+
+def test_expired_pending_requests_do_not_block_authorize(flow):
+    agent = flow.register()
+    past = time.time() - 1
+    with flow.app.state.store.connect() as db:
+        db.executemany(
+            "INSERT INTO entries VALUES(?,?,?,?)",
+            [("pending", f"expired-{i}", b"x", past) for i in range(1000)],
+        )
+    url, _ = flow.begin(agent)
+    assert urlparse(url).path.startswith("/consent/")
+    assert flow.app.state.store.count("pending") == 1
+
+
+def test_owner_password_hash_rejects_whitespace_and_normalizes_hex():
+    hashed = password_hash(PASSWORD)
+    key = Fernet.generate_key().decode()
+    for bad in (hashed + "\n", " " + hashed, hashed.replace(":", " :")):
+        with pytest.raises(ValueError, match="OWNER_PASSWORD_HASH"):
+            Settings(BASE, "/state", key, bad)
+    settings = Settings(BASE, "/state", key, hashed.upper())
+    assert settings.owner_password_hash == hashed
+    assert verify_password(PASSWORD, settings.owner_password_hash)

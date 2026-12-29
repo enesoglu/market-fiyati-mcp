@@ -35,15 +35,16 @@ docker compose up --build -d
 ```
 
 If Python is not available on the host, the container can create settings in a
-writable directory. In an interactive terminal:
+writable directory. In an interactive terminal on Linux or macOS:
 
 ```sh
-docker run --rm -it --user 0:0 --mount type=bind,src=/absolute/path/to/checkout,dst=/config market-fiyati-mcp:0.2.0 python -m market_fiyati_mcp.setup --output /config/.env
+docker run --rm -it --user "$(id -u):$(id -g)" --mount type=bind,src=/absolute/path/to/checkout,dst=/config market-fiyati-mcp:0.2.0 python -m market_fiyati_mcp.setup --output /config/.env
 ```
 
-The root user is used only for writing that setup file through the bind mount.
-Runtime remains uid/gid 10001. On Windows, choose a Docker-accessible absolute
-source path. Protect the generated file with your host's file permissions.
+Passing your host UID and GID creates `.env` owned by your user with mode `0600`
+so `docker compose` can read it; runtime remains uid/gid 10001. On Windows, omit
+`--user` and choose a Docker-accessible absolute source path. Protect the
+generated file with your host's file permissions.
 
 Compose binds host port 8000 to loopback. HOST=0.0.0.0 is internal to the container.
 Bearer mode needs no database volume and works with a read-only filesystem.
