@@ -3,7 +3,7 @@ import asyncio
 import httpx
 import pytest
 
-from market_fiyati_mcp.client import MarketClient, MarketError, location
+from market_fiyati_mcp.client import MarketClient, MarketError, location, price
 
 FIXTURE = {
     "numberOfFound": 1,
@@ -54,6 +54,19 @@ def payload():
 def test_invalid_locations(args):
     with pytest.raises(ValueError):
         location(*args)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("1e999999999", None),
+        ("1e-999999999", None),
+        ("-0.0", "0"),
+        (True, None),
+    ],
+)
+def test_price_rejects_huge_exponents_and_negative_zero(value, expected):
+    assert price(value) == expected
 
 
 async def test_cache_provenance_sorting_and_expiry(payload):
@@ -139,6 +152,40 @@ async def test_network_error_is_bounded():
         await client.close()
 
 
+async def test_stale_keepalive_connection_is_retried_once(payload):
+    calls = []
+
+    def upstream(request):
+        calls.append(request)
+        if len(calls) == 1:
+            raise httpx.RemoteProtocolError("sensitive internal details")
+        return httpx.Response(200, json=payload)
+
+    client = MarketClient(transport=httpx.MockTransport(upstream))
+    try:
+        assert (await client.search("süt"))["products"]
+        assert len(calls) == 2
+    finally:
+        await client.close()
+
+
+async def test_decoding_error_is_sanitized():
+    calls = []
+
+    def upstream(request):
+        calls.append(request)
+        raise httpx.DecodingError("sensitive internal details")
+
+    client = MarketClient(transport=httpx.MockTransport(upstream))
+    try:
+        with pytest.raises(MarketError, match="malformed") as error:
+            await client.search("süt")
+        assert "sensitive" not in str(error.value)
+        assert len(calls) == 1
+    finally:
+        await client.close()
+
+
 @pytest.mark.parametrize("body", [b"not json", b"[]", b"{}", b"x" * 1_048_577])
 async def test_invalid_or_oversized_response(body):
     client = MarketClient(
@@ -217,5 +264,27 @@ async def test_invalid_price_fails_explicitly(payload):
     try:
         with pytest.raises(MarketError, match="invalid price"):
             await client.search("süt")
+    finally:
+        await client.close()
+
+
+async def test_null_text_fields_become_empty_strings(payload):
+    payload["content"][0]["brand"] = None
+    for offer in payload["content"][0]["productDepotInfoList"]:
+        offer["depotId"] = None
+        offer["depotName"] = None
+        offer["marketAdi"] = None
+        offer["unitPrice"] = None
+    client = MarketClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))
+    )
+    try:
+        result = await client.search("süt")
+        offer = result["products"][0]["offers"][0]
+        assert result["products"][0]["brand"] == ""
+        assert offer["store_id"] == ""
+        assert offer["store"] == ""
+        assert offer["market"] == ""
+        assert offer["unit_price"] == ""
     finally:
         await client.close()

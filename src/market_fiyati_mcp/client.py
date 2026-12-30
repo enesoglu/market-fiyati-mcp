@@ -44,12 +44,27 @@ def location(latitude, longitude, distance) -> dict:
 
 def price(value) -> str | None:
     try:
-        number = Decimal(str(value))
-        if not number.is_finite() or number < 0:
+        if isinstance(value, bool):
             return None
+        number = Decimal(str(value))
+        if (
+            not number.is_finite()
+            or number < 0
+            or number > Decimal("1000000000")
+            or abs(number.adjusted()) > 12
+            or abs(number.as_tuple().exponent) > 12
+        ):
+            return None
+        if number == 0:
+            number = Decimal("0")
         return format(number, "f")
     except InvalidOperation:
         return None
+
+
+def _text_field(mapping, key, maximum):
+    value = mapping.get(key)
+    return "" if value is None else str(value)[:maximum]
 
 
 def normalize(data: dict, fetched_at: str, limit: int, cached: bool) -> dict:
@@ -78,12 +93,12 @@ def normalize(data: dict, fetched_at: str, limit: int, cached: bool) -> dict:
                 raise MarketError("The price provider returned an invalid price.")
             offers.append(
                 {
-                    "store_id": str(raw.get("depotId", ""))[:200],
-                    "store": str(raw.get("depotName", ""))[:300],
-                    "market": str(raw.get("marketAdi", ""))[:100],
+                    "store_id": _text_field(raw, "depotId", 200),
+                    "store": _text_field(raw, "depotName", 300),
+                    "market": _text_field(raw, "marketAdi", 100),
                     "price": amount,
                     "currency": "TRY",
-                    "unit_price": str(raw.get("unitPrice", ""))[:100],
+                    "unit_price": _text_field(raw, "unitPrice", 100),
                     "latitude": raw.get("latitude"),
                     "longitude": raw.get("longitude"),
                     "provider_updated_at": raw.get("indexTime"),
@@ -94,7 +109,7 @@ def normalize(data: dict, fetched_at: str, limit: int, cached: bool) -> dict:
             {
                 "id": str(item["id"])[:200],
                 "title": item["title"][:500],
-                "brand": str(item.get("brand", ""))[:200],
+                "brand": _text_field(item, "brand", 200),
                 "quantity": item.get("refinedVolumeOrWeight"),
                 "quantity_unit": item.get("refinedQuantityUnit"),
                 "offers": offers[:20],
@@ -216,7 +231,7 @@ class MarketClient:
                         ):
                             self.cache.popitem(last=False)
                         return result
-                    except (httpx.TimeoutException, httpx.NetworkError):
+                    except (httpx.TimeoutException, httpx.NetworkError, httpx.ProtocolError):
                         if attempt == 0:
                             await asyncio.sleep(0.25)
                             continue
@@ -226,6 +241,10 @@ class MarketClient:
                     except httpx.HTTPStatusError:
                         raise MarketError(
                             "The price provider rejected the request or is unavailable."
+                        ) from None
+                    except httpx.HTTPError:
+                        raise MarketError(
+                            "The price provider returned a malformed response."
                         ) from None
                     except (json.JSONDecodeError, UnicodeDecodeError):
                         raise MarketError("The price provider returned invalid JSON.") from None
