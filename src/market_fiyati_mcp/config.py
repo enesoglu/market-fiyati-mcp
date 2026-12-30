@@ -47,11 +47,11 @@ def origin(value: str) -> str:
 
 def state_directory() -> str:
     if sys.platform == "win32":
-        root = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
+        root = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
     elif sys.platform == "darwin":
         root = Path.home() / "Library/Application Support"
     else:
-        root = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
+        root = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
     return str(root / "market-fiyati-mcp")
 
 
@@ -104,9 +104,18 @@ class Settings:
                 raise ValueError("ACCESS_TOKEN_HASH must be a SHA-256 hex digest.") from None
         object.__setattr__(self, "access_token_hash", self.access_token_hash.lower())
         if self.auth_mode == "oauth":
-            salt, digest = self.owner_password_hash.split(":")
-            if len(bytes.fromhex(salt)) != 16 or len(bytes.fromhex(digest)) != 64:
-                raise ValueError("OWNER_PASSWORD_HASH is not a valid scrypt hash.")
+            try:
+                salt, digest = self.owner_password_hash.split(":")
+                if (
+                    len(salt) != 32
+                    or len(digest) != 128
+                    or len(bytes.fromhex(salt)) != 16
+                    or len(bytes.fromhex(digest)) != 64
+                ):
+                    raise ValueError
+            except ValueError:
+                raise ValueError("OWNER_PASSWORD_HASH is not a valid scrypt hash.") from None
+            object.__setattr__(self, "owner_password_hash", f"{salt.lower()}:{digest.lower()}")
             from cryptography.fernet import Fernet
 
             Fernet(self.encryption_key.encode())

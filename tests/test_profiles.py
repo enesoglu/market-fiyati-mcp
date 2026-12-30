@@ -1,6 +1,7 @@
 import hashlib
 import json
 import sys
+from pathlib import Path
 
 import httpx
 import pytest
@@ -8,7 +9,7 @@ from cryptography.fernet import Fernet
 from starlette.testclient import TestClient
 
 from market_fiyati_mcp.client import MarketClient
-from market_fiyati_mcp.config import Settings, password_hash
+from market_fiyati_mcp.config import Settings, password_hash, state_directory
 from market_fiyati_mcp.oauth import allowed_redirect
 from market_fiyati_mcp.server import build_app
 
@@ -252,3 +253,18 @@ def test_client_config_uses_current_interpreter(monkeypatch, capsys):
     main()
     config = json.loads(capsys.readouterr().out)
     assert config["mcpServers"]["market-fiyati"]["command"] == sys.executable
+
+
+@pytest.mark.parametrize(
+    "platform,env_var",
+    [
+        ("linux", "XDG_STATE_HOME"),
+        ("win32", "LOCALAPPDATA"),
+    ],
+)
+def test_state_directory_ignores_empty_env_var(monkeypatch, platform, env_var):
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setenv(env_var, "")
+    path = Path(state_directory())
+    assert path.is_absolute()
+    assert path.name == "market-fiyati-mcp"
